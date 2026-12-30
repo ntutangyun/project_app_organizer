@@ -38,6 +38,7 @@ public partial class MainWindow : Window
         DataContext = _vm;
         _shown = _vm.SelectedProject;
         _vm.PropertyChanged += OnVmPropertyChanged;
+        SyncRailSelection();
         WatchSelectedFolder();
 
         Loaded += OnLoaded;
@@ -102,6 +103,7 @@ public partial class MainWindow : Window
     {
         if (e.PropertyName != nameof(MainViewModel.SelectedProject)) return;
 
+        SyncRailSelection();
         _shown?.HideStage();
         _shown = _vm.SelectedProject;
         var next = _shown;
@@ -133,6 +135,136 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(
             new Action(() => _vm.SelectedProject?.ReapplyStage(GetStageRect())),
             System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    // ---------------- project rail: selection + drag to sort / archive ----------------
+
+    private bool _syncingRail;
+    private Point _dragStart;
+    private ProjectViewModel? _dragCandidate;
+
+    /// <summary>
+    /// The rail is two lists sharing one selection: show the selected project in whichever
+    /// list holds it and clear the other.
+    /// </summary>
+    private void SyncRailSelection()
+    {
+        _syncingRail = true;
+        try
+        {
+            var selected = _vm.SelectedProject;
+            ActiveList.SelectedItem = selected is { Project.IsArchived: false } ? selected : null;
+            ArchivedList.SelectedItem = selected is { Project.IsArchived: true } ? selected : null;
+        }
+        finally { _syncingRail = false; }
+    }
+
+    private void ProjectList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingRail || !ReferenceEquals(e.OriginalSource, sender)) return;
+        if (e.AddedItems.Count > 0 && e.AddedItems[0] is ProjectViewModel vm)
+            _vm.SelectedProject = vm;
+        else
+            SyncRailSelection();   // a list dropped its selection on its own (e.g. item moved): restore
+    }
+
+    private void ProjectList_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        _dragCandidate = null;
+        var source = e.OriginalSource as DependencyObject;
+        if (FindAncestor<Button>(source) is not null) return;   // the delete button is not a drag handle
+        if (FindAncestor<ListBoxItem>(source) is { DataContext: ProjectViewModel vm })
+        {
+            _dragCandidate = vm;
+            _dragStart = e.GetPosition(this);
+        }
+    }
+
+    private void ProjectList_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_dragCandidate is not { } vm) return;
+        if (e.LeftButton != System.Windows.Input.MouseButtonState.Pressed) { _dragCandidate = null; return; }
+
+        var delta = e.GetPosition(this) - _dragStart;
+        if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance)
+            return;
+
+        _dragCandidate = null;
+        try
+        {
+            DragDrop.DoDragDrop((DependencyObject)sender, new DataObject(typeof(ProjectViewModel), vm),
+                DragDropEffects.Move);
+        }
+        finally { DropLine.Visibility = Visibility.Collapsed; }
+    }
+
+    /// <summary>Where a drag at <paramref name="e"/> would land: section, insertion index, and line position.</summary>
+    private (bool Archived, int Index, double LineY)? FindDropTarget(DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(typeof(ProjectViewModel))) return null;
+
+        // Everything from the archived header downwards (including the empty space below
+        // the lists) belongs to the archived section; everything above it is active.
+        var archived = e.GetPosition(ArchivedSection).Y >= 0;
+        var list = archived ? ArchivedList : ActiveList;
+        var y = e.GetPosition(list).Y;
+
+        var index = list.Items.Count;
+        var lineY = list.Items.Count == 0 ? 0 : double.NaN;
+        for (var i = 0; i < list.Items.Count; i++)
+        {
+            if (list.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement row) continue;
+            var top = row.TranslatePoint(new Point(0, 0), list).Y;
+            if (y < top + row.ActualHeight / 2)
+            {
+                index = i;
+                lineY = top - row.Margin.Top;
+                break;
+            }
+            lineY = top + row.ActualHeight + row.Margin.Bottom;
+        }
+        if (double.IsNaN(lineY)) lineY = 0;
+        return (archived, index, list.TranslatePoint(new Point(0, lineY), DropCanvas).Y);
+    }
+
+    private void Rail_DragOver(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (FindDropTarget(e) is not { } target)
+        {
+            e.Effects = DragDropEffects.None;
+            DropLine.Visibility = Visibility.Collapsed;
+            return;
+        }
+        e.Effects = DragDropEffects.Move;
+
+        // Scroll when the pointer nears the top or bottom edge of the rail.
+        const double edge = 28;
+        var y = e.GetPosition(RailScroll).Y;
+        if (y < edge) RailScroll.ScrollToVerticalOffset(RailScroll.VerticalOffset - 10);
+        else if (y > RailScroll.ActualHeight - edge) RailScroll.ScrollToVerticalOffset(RailScroll.VerticalOffset + 10);
+
+        DropLine.Width = Math.Max(0, DropCanvas.ActualWidth - 32);
+        Canvas.SetLeft(DropLine, 16);
+        Canvas.SetTop(DropLine, target.LineY - 1);
+        DropLine.Visibility = Visibility.Visible;
+    }
+
+    private void Rail_DragLeave(object sender, DragEventArgs e) => DropLine.Visibility = Visibility.Collapsed;
+
+    private void Rail_Drop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        DropLine.Visibility = Visibility.Collapsed;
+        if (FindDropTarget(e) is not { } target) return;
+        if (e.Data.GetData(typeof(ProjectViewModel)) is not ProjectViewModel vm) return;
+
+        if (_vm.MoveProject(vm, target.Archived, target.Index))
+        {
+            SyncRailSelection();
+            _vm.Save();
+        }
     }
 
     private void AddProject_Click(object sender, RoutedEventArgs e)
@@ -180,6 +312,7 @@ public partial class MainWindow : Window
         vm.ReleaseAll();   // detach docked windows so they remain open and independent
         vm.ClearStage();   // so the switch handler won't re-hide the just-detached window
         _vm.RemoveProject(vm);
+        SyncRailSelection();
         _vm.Save();
     }
 

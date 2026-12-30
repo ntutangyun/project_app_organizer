@@ -19,7 +19,8 @@ public class ProjectPersistenceFieldsTest : IDisposable
             Name = "Demo",
             ExpandedFolders = { "src", @"src\sub" },
             ShowHiddenFiles = true,
-            NotesExpanded = true
+            NotesExpanded = true,
+            IsArchived = true
         };
 
         store.Save(new[] { project });
@@ -28,6 +29,7 @@ public class ProjectPersistenceFieldsTest : IDisposable
         Assert.Equal(new[] { "src", @"src\sub" }, loaded.ExpandedFolders);
         Assert.True(loaded.ShowHiddenFiles);
         Assert.True(loaded.NotesExpanded);
+        Assert.True(loaded.IsArchived);
     }
 
     [Fact]
@@ -40,5 +42,6 @@ public class ProjectPersistenceFieldsTest : IDisposable
         Assert.Empty(loaded.ExpandedFolders);
         Assert.False(loaded.ShowHiddenFiles);
         Assert.False(loaded.NotesExpanded);
+        Assert.False(loaded.IsArchived);
     }
 }

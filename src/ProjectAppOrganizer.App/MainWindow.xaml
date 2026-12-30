@@ -32,6 +32,46 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
+        <!-- One project row in the rail (shared by the active and archived lists) -->
+        <DataTemplate x:Key="ProjectRowTemplate">
+            <DockPanel x:Name="row">
+                <Button x:Name="projDel" DockPanel.Dock="Right" Click="DeleteProject_Click"
+                        Tag="{Binding}" Style="{StaticResource TabCloseButton}"
+                        Visibility="Hidden" ToolTip="Delete project"/>
+                <Border x:Name="pdot" Width="7" Height="7" CornerRadius="4"
+                        Background="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
+                        Margin="0,0,11,0"/>
+                <TextBlock Text="{Binding Project.Name}" FontFamily="{StaticResource MonoFont}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Value="True"
+                             Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}">
+                    <Setter TargetName="projDel" Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+                <DataTrigger Value="True"
+                             Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}">
+                    <Setter TargetName="projDel" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="pdot" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <!-- Hint shown in an empty rail section; Tag carries the section's item count -->
+        <Style x:Key="EmptySectionHint" TargetType="TextBlock">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Margin" Value="20,4,20,10"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Style.Triggers>
+                <Trigger Property="Tag">
+                    <Trigger.Value><sys:Int32 xmlns:sys="clr-namespace:System;assembly=System.Runtime">0</sys:Int32></Trigger.Value>
+                    <Setter Property="Visibility" Value="Visible"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
         <!-- Visibility helpers driven by whether a project (the DataContext) is selected -->
         <Style x:Key="HideWhenNoProject" TargetType="Panel">
             <Setter Property="Visibility" Value="Visible"/>
@@ -90,41 +130,58 @@
                     <Border Height="1" Background="{DynamicResource StrokeSubtleBrush}" Margin="0,14,0,0"/>
                 </StackPanel>
 
-                <TextBlock DockPanel.Dock="Top" Text="PROJECTS" Style="{StaticResource SectionLabel}"
-                           Margin="20,4,0,8"/>
-
                 <Button DockPanel.Dock="Bottom" Content="+  New Project" Click="AddProject_Click"
                         Style="{StaticResource AccentButton}" Margin="14,10,14,16" Height="36"/>
 
-                <ListBox x:Name="ProjectList" Style="{StaticResource ProjectListBox}"
-                         ItemsSource="{Binding Projects}"
-                         SelectedItem="{Binding SelectedProject, Mode=TwoWay}">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <DockPanel>
-                                <Button x:Name="projDel" DockPanel.Dock="Right" Click="DeleteProject_Click"
-                                        Tag="{Binding}" Style="{StaticResource TabCloseButton}"
-                                        Visibility="Hidden" ToolTip="Delete project"/>
-                                <Border x:Name="pdot" Width="7" Height="7" CornerRadius="4"
-                                        Background="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
-                                        Margin="0,0,11,0"/>
-                                <TextBlock Text="{Binding Project.Name}" FontFamily="{StaticResource MonoFont}"
-                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                            </DockPanel>
-                            <DataTemplate.Triggers>
-                                <DataTrigger Value="True"
-                                             Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}">
-                                    <Setter TargetName="projDel" Property="Visibility" Value="Visible"/>
-                                </DataTrigger>
-                                <DataTrigger Value="True"
-                                             Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}">
-                                    <Setter TargetName="projDel" Property="Visibility" Value="Visible"/>
-                                    <Setter TargetName="pdot" Property="Background" Value="{DynamicResource AccentBrush}"/>
-                                </DataTrigger>
-                            </DataTemplate.Triggers>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
+                <!-- Both sections scroll together; drag a project to reorder it or to move it
+                     between sections. The drop line is drawn on the overlay canvas. -->
+                <Grid>
+                    <ScrollViewer x:Name="RailScroll" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled" Focusable="False"
+                                  AllowDrop="True" Background="Transparent"
+                                  DragOver="Rail_DragOver" Drop="Rail_Drop" DragLeave="Rail_DragLeave">
+                        <StackPanel>
+                            <StackPanel x:Name="ActiveSection" Background="Transparent">
+                                <DockPanel Margin="20,4,20,8">
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding ActiveProjects.Count}"
+                                               FontFamily="{StaticResource MonoFont}" FontSize="11"
+                                               Foreground="{DynamicResource TextMutedBrush}"/>
+                                    <TextBlock Text="ACTIVE" Style="{StaticResource SectionLabel}"/>
+                                </DockPanel>
+                                <ListBox x:Name="ActiveList" Style="{StaticResource ProjectListBox}"
+                                         ItemsSource="{Binding ActiveProjects}"
+                                         ItemTemplate="{StaticResource ProjectRowTemplate}"
+                                         SelectionChanged="ProjectList_SelectionChanged"
+                                         PreviewMouseLeftButtonDown="ProjectList_PreviewMouseLeftButtonDown"
+                                         PreviewMouseMove="ProjectList_PreviewMouseMove"/>
+                                <TextBlock Text="Drag a project here" Style="{StaticResource EmptySectionHint}"
+                                           Tag="{Binding ActiveProjects.Count}"/>
+                            </StackPanel>
+
+                            <StackPanel x:Name="ArchivedSection" Background="Transparent" Margin="0,14,0,8">
+                                <DockPanel Margin="20,4,20,8">
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding ArchivedProjects.Count}"
+                                               FontFamily="{StaticResource MonoFont}" FontSize="11"
+                                               Foreground="{DynamicResource TextMutedBrush}"/>
+                                    <TextBlock Text="ARCHIVED" Style="{StaticResource SectionLabel}"/>
+                                </DockPanel>
+                                <ListBox x:Name="ArchivedList" Style="{StaticResource ProjectListBox}"
+                                         ItemsSource="{Binding ArchivedProjects}"
+                                         ItemTemplate="{StaticResource ProjectRowTemplate}"
+                                         SelectionChanged="ProjectList_SelectionChanged"
+                                         PreviewMouseLeftButtonDown="ProjectList_PreviewMouseLeftButtonDown"
+                                         PreviewMouseMove="ProjectList_PreviewMouseMove"/>
+                                <TextBlock Text="Drag a project here to archive it"
+                                           Style="{StaticResource EmptySectionHint}"
+                                           Tag="{Binding ArchivedProjects.Count}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                    <Canvas x:Name="DropCanvas" IsHitTestVisible="False" ClipToBounds="True">
+                        <Border x:Name="DropLine" Height="2" CornerRadius="1" Visibility="Collapsed"
+                                Background="{DynamicResource AccentBrush}"/>
+                    </Canvas>
+                </Grid>
             </DockPanel>
         </Border>
 

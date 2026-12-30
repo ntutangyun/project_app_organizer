@@ -17,4 +17,7 @@ public class Project
 
     // Whether the collapsible "notes & tasks" section is open.
     public bool NotesExpanded { get; set; }
+
+    // Which rail section the project sits in: active (false) or archived (true).
+    public bool IsArchived { get; set; }
 }
